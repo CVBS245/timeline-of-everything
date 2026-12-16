@@ -1,10 +1,9 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 import type { CategoryId, TimelineItem } from '../data/types';
-import { CATEGORIES } from '../data/categories';
-import { MAX_T, MIN_T, NOW, makeTicks } from '../time';
-import {
-  AXIS_H, BAR_H, type Band, type View, layoutBands, toT, toX,
-} from './layout';
+import { MAX_T, MIN_T, NOW } from '../time';
+import { AXIS_H, type View, toT } from './layout';
+import { FONT, type Hit, drawScene } from './draw';
+import { onImagesChanged } from '../sources/images';
 
 export interface TimelineHandle {
   /** Animate so that [t0, t1] fills the screen. */
@@ -20,11 +19,8 @@ interface Props {
   onViewChange(v: View): void;
 }
 
-const FONT = '12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-const BOLD = '600 12px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const MAX_PX_PER_YEAR = 365.25 * 900; // one day ~ 900 px
 
-interface Hit { item: TimelineItem; x: number; y: number; w: number; h: number }
 
 export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function TimelineCanvas(
   { items, enabled, selectedId, onSelect, onViewChange },
@@ -37,6 +33,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
   const scrollY = useRef(0);
   const contentH = useRef(0);
   const hits = useRef<Hit[]>([]);
+  const hoverId = useRef<string | null>(null);
   const frame = useRef(0);
   const anim = useRef<number | null>(null);
   const initialised = useRef(false);
@@ -64,187 +61,28 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const v = view.current;
-    const W = v.width;
-    const H = height.current;
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0e131d';
-    ctx.fillRect(0, 0, W, H);
-
-    const t0 = toT(v, 0);
-    const t1 = toT(v, W);
-    const { items, enabled, selectedId } = props.current;
-
     ctx.font = FONT;
     const measure = (s: string) => {
       let w = widthCache.current.get(s);
       if (w === undefined) {
+        ctx.font = FONT;
         w = ctx.measureText(s).width;
         widthCache.current.set(s, w);
       }
       return w;
     };
-    const bands: Band[] = layoutBands(v, items, CATEGORIES, enabled, measure);
-    const last = bands[bands.length - 1];
-    contentH.current = last ? last.y + last.height : AXIS_H;
-    clamp();
-    const sy = scrollY.current;
-
-    // Grid + axis ticks
-    const ticks = makeTicks(t0, t1, v.pxPerYear);
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    ctx.lineWidth = 1;
-    for (const tk of ticks) {
-      const x = Math.round(toX(v, tk.t)) + 0.5;
-      ctx.beginPath();
-      ctx.moveTo(x, AXIS_H);
-      ctx.lineTo(x, H);
-      ctx.stroke();
-    }
-
-    // Bands (scrolled), clipped below the axis
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, AXIS_H, W, H - AXIS_H);
-    ctx.clip();
-    ctx.translate(0, -sy);
-    const newHits: Hit[] = [];
-    bands.forEach((band, i) => {
-      if (i % 2 === 0) {
-        ctx.fillStyle = 'rgba(255,255,255,0.025)';
-        ctx.fillRect(0, band.y, W, band.height);
-      }
-      const col = band.category.color;
-      ctx.fillStyle = col;
-      ctx.fillRect(8, band.y + 6, 8, 8);
-      ctx.font = BOLD;
-      ctx.fillStyle = 'rgba(255,255,255,0.75)';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(band.category.name, 22, band.y + 10);
-      if (band.hiddenCount > 0 || band.placed.length === 0) {
-        const nameW = ctx.measureText(band.category.name).width;
-        ctx.font = FONT;
-        ctx.fillStyle = 'rgba(255,255,255,0.4)';
-        const msg = band.placed.length === 0 && band.hiddenCount === 0
-          ? 'nothing in this period yet'
-          : `+${band.hiddenCount} more, zoom in to see`;
-        ctx.fillText(msg, 30 + nameW, band.y + 10);
-      }
-      ctx.font = FONT;
-
-      for (const p of band.placed) {
-        const it = p.item;
-        const selected = it.id === selectedId;
-        const yTop = p.y;
-        if (p.isPoint) {
-          const cx = p.x1;
-          const cy = yTop + BAR_H / 2;
-          ctx.fillStyle = col;
-          ctx.beginPath();
-          if (it.kind === 'event') {
-            ctx.moveTo(cx, cy - 6);
-            ctx.lineTo(cx + 6, cy);
-            ctx.lineTo(cx, cy + 6);
-            ctx.lineTo(cx - 6, cy);
-            ctx.closePath();
-          } else {
-            ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
-          }
-          ctx.fill();
-          if (selected) {
-            ctx.strokeStyle = '#fff';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
-        } else {
-          const x1 = Math.max(p.x1, -10);
-          const x2 = Math.min(p.x2, W + 10);
-          const w = Math.max(2, x2 - x1);
-          if (it.kind === 'person') {
-            ctx.fillStyle = hexA(col, 0.35);
-            roundRect(ctx, x1, yTop, w, BAR_H, 8);
-            ctx.fill();
-            ctx.strokeStyle = hexA(col, 0.9);
-            ctx.lineWidth = 1.5;
-            roundRect(ctx, x1, yTop, w, BAR_H, 8);
-            ctx.stroke();
-          } else {
-            if (it.ongoing) {
-              const g = ctx.createLinearGradient(x1, 0, x1 + w, 0);
-              g.addColorStop(0, hexA(col, 0.85));
-              g.addColorStop(0.85, hexA(col, 0.85));
-              g.addColorStop(1, hexA(col, 0.2));
-              ctx.fillStyle = g;
-            } else {
-              ctx.fillStyle = hexA(col, it.circa ? 0.7 : 0.85);
-            }
-            roundRect(ctx, x1, yTop, w, BAR_H, 3);
-            ctx.fill();
-          }
-          if (selected) {
-            ctx.strokeStyle = '#fff';
-            ctx.lineWidth = 2;
-            roundRect(ctx, x1, yTop, w, BAR_H, it.kind === 'person' ? 8 : 3);
-            ctx.stroke();
-          }
-        }
-        ctx.fillStyle = p.labelInside && it.kind !== 'person' ? '#0e131d' : 'rgba(255,255,255,0.92)';
-        ctx.font = p.labelInside && it.kind !== 'person' ? BOLD : FONT;
-        ctx.fillText(it.title, p.labelX, yTop + BAR_H / 2 + 0.5);
-        ctx.font = FONT;
-        const lw = measure(it.title);
-        const hx = p.isPoint ? p.x1 - 7 : Math.max(p.x1, 0);
-        const hw = p.isPoint ? lw + 16 : Math.max(p.x2 - hx, p.labelInside ? 0 : p.labelX + lw - hx);
-        newHits.push({ item: it, x: hx, y: yTop - 3 - sy, w: hw, h: BAR_H + 6 });
-      }
+    const { items, enabled, selectedId } = props.current;
+    const res = drawScene(ctx, {
+      items, enabled, selectedId, hoverId: hoverId.current, scrollY: scrollY.current,
+      width: v.width, height: height.current, view: v, measure,
+    }, (ch) => {
+      contentH.current = ch;
+      clamp();
+      return scrollY.current;
     });
-    ctx.restore();
-    hits.current = newHits;
-
-    // "Today" marker
-    const xNow = toX(v, NOW);
-    if (xNow >= 0 && xNow <= W) {
-      ctx.strokeStyle = 'rgba(255, 214, 102, 0.7)';
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(xNow + 0.5, AXIS_H);
-      ctx.lineTo(xNow + 0.5, H);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    // Axis bar on top
-    ctx.fillStyle = '#151c2a';
-    ctx.fillRect(0, 0, W, AXIS_H);
-    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
-    ctx.beginPath();
-    ctx.moveTo(0, AXIS_H - 0.5);
-    ctx.lineTo(W, AXIS_H - 0.5);
-    ctx.stroke();
-    ctx.font = FONT;
-    ctx.textBaseline = 'middle';
-    for (const tk of ticks) {
-      const x = Math.round(toX(v, tk.t)) + 0.5;
-      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-      ctx.beginPath();
-      ctx.moveTo(x, AXIS_H - 10);
-      ctx.lineTo(x, AXIS_H);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.fillText(tk.label, x + 4, AXIS_H / 2 - 2);
-    }
-
-    // Vertical scroll hint
-    if (contentH.current > H) {
-      const trackH = H - AXIS_H;
-      const thumbH = Math.max(30, (trackH * trackH) / (contentH.current - AXIS_H + 20));
-      const maxScroll = contentH.current - H + 20;
-      const thumbY = AXIS_H + ((trackH - thumbH) * sy) / maxScroll;
-      ctx.fillStyle = 'rgba(255,255,255,0.2)';
-      roundRect(ctx, W - 6, thumbY, 4, thumbH, 2);
-      ctx.fill();
-    }
-
+    hits.current = res.hits;
     props.current.onViewChange({ ...v });
   }, []);
 
@@ -330,6 +168,9 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
     return () => ro.disconnect();
   }, [draw]);
 
+  // Redraw as pictures arrive
+  useEffect(() => onImagesChanged(requestDraw), [requestDraw]);
+
   // Redraw when data/filters/selection change
   useEffect(() => {
     requestDraw();
@@ -382,7 +223,13 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       if (!prev) {
         // Hover cursor
         const { x, y } = local(e);
-        canvas.style.cursor = hitTest(x, y) ? 'pointer' : 'grab';
+        const h = hitTest(x, y);
+        canvas.style.cursor = h ? 'pointer' : 'grab';
+        const id = h ? h.item.id : null;
+        if (id !== hoverId.current) {
+          hoverId.current = id;
+          requestDraw();
+        }
         return;
       }
       const cur = local(e);
@@ -471,21 +318,3 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
     </div>
   );
 });
-
-function hexA(hex: string, a: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}
-
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
-
-

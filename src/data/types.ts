@@ -1,6 +1,7 @@
 import type { Precision } from '../time';
 
 export type CategoryId =
+  | 'pinned'
   | 'evolution'
   | 'empires'
   | 'leaders'
@@ -54,4 +55,8 @@ export interface TimelineItem {
   dateSource: string;
   /** Where sources disagree, what they say and why we chose what we did. */
   dateNote?: string;
+  /** Imported automatically from Wikidata rather than hand-checked. */
+  auto?: boolean;
+  /** How well known it is (number of Wikipedia language editions), used to rank items. */
+  rank?: number;
 }

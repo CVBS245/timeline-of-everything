@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES } from './data/categories';
 import { ITEMS } from './data/items';
 import type { CategoryId, TimelineItem } from './data/types';
@@ -10,6 +10,8 @@ import { DetailPanel } from './components/DetailPanel';
 import { DayPanel } from './components/DayPanel';
 import { AboutDialog } from './components/AboutDialog';
 import { reportIssueUrl } from './config';
+import { SearchBar } from './components/SearchBar';
+import { loadAutoItems } from './data/autoItems';
 
 const PRESETS: Array<{ label: string; range: () => [number, number] }> = [
   { label: 'Everything (7 million years)', range: () => [MIN_T, NOW] },
@@ -38,6 +40,13 @@ export default function App() {
   const [levelName, setLevelName] = useState('');
   const [dayKey, setDayKey] = useState<string | null>(null);
   const lastReported = useRef({ level: '', day: '' as string | null });
+  const [autoItems, setAutoItems] = useState<TimelineItem[]>([]);
+  const [pinned, setPinned] = useState<TimelineItem[]>([]);
+  const allItems = useMemo(() => [...pinned, ...ITEMS, ...autoItems], [pinned, autoItems]);
+
+  useEffect(() => {
+    loadAutoItems(ITEMS).then(setAutoItems).catch(() => setAutoItems([]));
+  }, []);
 
   const onViewChange = useCallback((v: View) => {
     const span = v.width / v.pxPerYear;
@@ -91,6 +100,21 @@ export default function App() {
           ☰
         </button>
         <h1 className="brand">Timeline of Everything</h1>
+        <SearchBar
+          items={allItems}
+          pinnedCount={pinned.length}
+          onPickItem={goToItem}
+          onPickDate={(h) => timeline.current?.flyTo(h.start, h.end)}
+          onPickNew={(it) => {
+            setPinned((p) => [it, ...p.filter((x) => x.id !== it.id)]);
+            setEnabled((e) => new Set(e).add('pinned'));
+            goToItem(it);
+          }}
+          onClearPinned={() => {
+            setPinned([]);
+            if (selected?.category === 'pinned') setSelected(null);
+          }}
+        />
         <div className="level" title="Current level of detail">
           <span className="level-label">Showing</span> {levelName}
         </div>
@@ -135,19 +159,19 @@ export default function App() {
           enabled={enabled}
           onToggle={toggle}
           onSetAll={(on) => setEnabled(new Set(on ? CATEGORIES.map((c) => c.id) : []))}
-          items={ITEMS}
-          onPick={goToItem}
+          items={allItems}
           onAbout={() => setAboutOpen(true)}
         />
         <div className="stage">
           <TimelineCanvas
             ref={timeline}
-            items={ITEMS}
+            items={allItems}
             enabled={enabled}
             selectedId={selected?.id ?? null}
             onSelect={setSelected}
             onViewChange={onViewChange}
           />
+          <div className="frame-glare" aria-hidden />
           <div className="hint">Scroll or pinch to zoom · drag to move · tap an item for details</div>
           {dayParts && !selected && <DayPanel y={dayParts[0]} m={dayParts[1]} d={dayParts[2]} />}
           {selected && <DetailPanel item={selected} onClose={() => setSelected(null)} onZoom={() => goToItem(selected)} />}

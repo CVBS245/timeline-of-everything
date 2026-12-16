@@ -1,0 +1,37 @@
+name: Refresh Wikidata snapshot
+
+# Saves a fresh copy of the automatic Wikidata import into the repository,
+# so local development and failed imports have recent data to fall back on.
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      groups:
+        description: 'Only these groups (space-separated id prefixes, e.g. "wars arts"). Empty = all.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/import-wikidata.mjs $GROUPS
+        env:
+          GROUPS: ${{ inputs.groups }}
+      - name: Commit snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/wikidata-items.json
+          git diff --cached --quiet && echo "No changes" && exit 0
+          git commit -m "Refresh Wikidata snapshot"
+          git push

@@ -3,6 +3,9 @@ import type { TimelineItem } from '../data/types';
 import { formatTime, toYMD } from '../time';
 import { sourcesFor } from '../sources/links';
 import { reportIssueUrl } from '../config';
+import { useEffect, useState } from 'react';
+import { getImageInfo, largerThumb, onImagesChanged } from '../sources/images';
+import { wikipediaUrl } from '../sources/links';
 
 interface Props {
   item: TimelineItem;
@@ -24,6 +27,9 @@ export function DetailPanel({ item, onClose, onZoom }: Props) {
   const start = formatTime(item.start, item.startPrecision, item.circa);
   const end = item.end !== undefined ? formatTime(item.end, item.endPrecision ?? item.startPrecision, item.circa) : null;
   const age = lifespanYears(item);
+  const [, bump] = useState(0);
+  useEffect(() => onImagesChanged(() => bump((n) => n + 1)), []);
+  const pic = getImageInfo(item.wikipedia);
 
   let when: string;
   if (item.kind === 'person') {
@@ -37,15 +43,26 @@ export function DetailPanel({ item, onClose, onZoom }: Props) {
   return (
     <aside className="detail" aria-label={`Details for ${item.title}`}>
       <button className="close" aria-label="Close details" onClick={onClose}>×</button>
+      {pic && (
+        <figure className="d-pic" style={{ borderColor: cat.color }}>
+          <img src={largerThumb(pic.thumb)} alt="" referrerPolicy="no-referrer" />
+          {pic.file && (
+            <figcaption>
+              <a href={wikipediaUrl(`File:${pic.file}`)} target="_blank" rel="noopener noreferrer">Image credit and licence</a>
+            </figcaption>
+          )}
+        </figure>
+      )}
       <div className="d-cat" style={{ color: cat.color }}>
         <span className="swatch" style={{ background: cat.color }} /> {cat.name}
       </div>
       <h2>{item.title}</h2>
+      {item.auto && <div className="d-badge">Imported from Wikidata, not yet checked by hand</div>}
       <div className="d-when">
         {when}
         {age !== null && !item.circa && <span className="d-age"> (aged {age})</span>}
       </div>
-      <p className="d-summary">{item.summary}</p>
+      {item.summary && <p className="d-summary">{item.summary}</p>}
 
       <h3>Learn more</h3>
       <ul className="d-sources">

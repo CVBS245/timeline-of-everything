@@ -3,6 +3,8 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '0 5 * * 1' # every Monday: refresh the Wikidata import
   workflow_dispatch:
 
 permissions:
@@ -12,11 +14,12 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,6 +27,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Refresh the automatic Wikidata import. If Wikidata is down, the committed snapshot is used.
+      - name: Import from Wikidata
+        if: github.event_name != 'push' || contains(github.event.head_commit.message, '[import]')
+        run: node scripts/import-wikidata.mjs || echo "Import failed; using committed snapshot"
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
