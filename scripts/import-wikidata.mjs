@@ -76,54 +76,58 @@ const THINGS = [
   ['wars-battle', 'wars', ['Q178561', 'Q188055'], 30, 900],
   ['wars-genocide', 'wars', ['Q41397'], 25, 60],
   ['wars-coup', 'wars', ['Q45382'], 30, 80],
-  ['empires-historical', 'empires', ['Q3024240', 'Q48349', 'Q417175', 'Q1250464'], 30, 900],
-  ['empires-dynasty', 'empires', ['Q164950'], 30, 300],
-  ['empires-state', 'empires', ['Q3624078'], 80, 250, { ongoing: true }],
+  ['empires-historical', 'empires', ['Q3024240', 'Q48349', 'Q417175', 'Q1250464'], 30, 900, { requireEnd: true, earliest: true }],
+  ['empires-dynasty', 'empires', ['Q164950'], 30, 300, { earliest: true }],
+  ['empires-state', 'empires', ['Q3624078'], 80, 250, { ongoing: true, earliest: true }],
   ['empires-treaty', 'empires', ['Q131569'], 30, 250],
-  ['religion-council', 'religion', ['Q51041'], 20, 60],
   ['exploration-expedition', 'exploration', ['Q2401485'], 20, 150],
-  ['exploration-crewed', 'exploration', ['Q752783'], 35, 150],
-  ['exploration-probe', 'exploration', ['Q26529'], 40, 150],
+  ['exploration-spaceflight', 'exploration', ['Q752783', 'Q5916', 'Q2133344', 'Q26529', 'Q40218'], 30, 250],
   ['science-element', 'science', ['Q11344'], 0, 150],
-  ['arts-painting', 'arts', ['Q3305213'], 45, 300],
+  ['arts-painting', 'arts', ['Q3305213'], 30, 300],
   ['arts-literary', 'arts', ['Q7725634', 'Q8261'], 60, 400],
-  ['arts-film', 'arts', ['Q11424'], 100, 300],
-  ['arts-opera', 'arts', ['Q1344'], 35, 120],
-  ['arts-album', 'arts', ['Q482994'], 60, 120],
-  ['sports-olympics', 'sports', ['Q159821', 'Q82414'], 30, 80],
+  ['arts-film', 'arts', ['Q11424'], 60, 300],
+  ['arts-opera', 'arts', ['Q1344'], 25, 120],
+  ['arts-album', 'arts', ['Q482994'], 40, 120],
+  ['arts-building', 'arts', ['Q839954', 'Q16560', 'Q44539', 'Q16970', 'Q2977', 'Q33506', 'Q4989906', 'Q12518'], 60, 300],
+  ['sports-olympics', 'sports', [], 25, 80, { where: 'VALUES ?cls { wd:Q159821 wd:Q82414 wd:Q5389 } ?item wdt:P31/wdt:P279? ?cls .' }],
   ['sports-worldcup', 'sports', [], 30, 40, { where: '?item wdt:P3450 wd:Q19317 .' }],
   ['disasters-earthquake', 'disasters', ['Q7944'], 30, 250],
   ['disasters-eruption', 'disasters', ['Q7692360'], 20, 100],
-  ['disasters-cyclone', 'disasters', ['Q8092'], 40, 120],
+  ['disasters-cyclone', 'disasters', ['Q8092', 'Q2331851', 'Q15058929'], 30, 120],
   ['disasters-epidemic', 'disasters', ['Q44512', 'Q12184'], 20, 150],
   ['disasters-famine', 'disasters', ['Q168247'], 20, 100],
   ['disasters-tsunami', 'disasters', ['Q8070'], 25, 50],
   ['disasters-aviation', 'disasters', ['Q744913'], 40, 120],
-  ['disasters-nuclear', 'disasters', ['Q15061650'], 30, 40],
+  ['disasters-shipwreck', 'disasters', ['Q906512', 'Q1079023'], 30, 60],
 ];
 
 // ---- queries ----------------------------------------------------------------
 const tv = (prop, v) => `OPTIONAL { ?item p:${prop}/psv:${prop} [ wikibase:timeValue ?${v} ; wikibase:timePrecision ?${v}p ] . }`;
 
 function peopleQuery(occ, minSl, limit) {
+  // The inner query runs first, so the expensive parts only touch notable people.
   return `SELECT ?item ?itemLabel ?itemDescription ?article ?sl ?b ?bp ?d ?dp WHERE {
-  ?item wdt:P106 wd:${occ} ; wdt:P31 wd:Q5 ; wikibase:sitelinks ?sl .
-  FILTER(?sl >= ${minSl})
+  { SELECT ?item ?sl WHERE {
+      ?item wdt:P106 wd:${occ} ; wikibase:sitelinks ?sl .
+      FILTER(?sl >= ${minSl})
+    } ORDER BY DESC(?sl) LIMIT ${limit * 2} }
+  ?item wdt:P31 wd:Q5 .
   ?item p:P569/psv:P569 [ wikibase:timeValue ?b ; wikibase:timePrecision ?bp ] .
   ${tv('P570', 'd')}
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
-ORDER BY DESC(?sl)
-LIMIT ${limit * 3}`;
+ORDER BY DESC(?sl)`;
 }
 
 function thingsQuery(classes, minSl, limit, where) {
   const match = where ?? `VALUES ?cls { ${classes.map((c) => `wd:${c}`).join(' ')} } ?item wdt:P31 ?cls .`;
   return `SELECT ?item ?itemLabel ?itemDescription ?article ?sl ?s1 ?s1p ?s2 ?s2p ?s3 ?s3p ?s4 ?s4p ?s5 ?s5p ?e1 ?e1p ?e2 ?e2p WHERE {
-  ${match}
-  ?item wikibase:sitelinks ?sl .
-  FILTER(?sl >= ${minSl})
+  { SELECT DISTINCT ?item ?sl WHERE {
+      ${match}
+      ?item wikibase:sitelinks ?sl .
+      FILTER(?sl >= ${minSl})
+    } ORDER BY DESC(?sl) LIMIT ${limit * 2} }
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
   ${tv('P580', 's1')}
   ${tv('P585', 's2')}
@@ -135,8 +139,7 @@ function thingsQuery(classes, minSl, limit, where) {
   FILTER(BOUND(?s1) || BOUND(?s2) || BOUND(?s3) || BOUND(?s4) || BOUND(?s5))
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
-ORDER BY DESC(?sl)
-LIMIT ${limit * 4}`;
+ORDER BY DESC(?sl)`;
 }
 
 async function sparql(query) {
@@ -190,8 +193,35 @@ function parseTime(value, precision) {
 const round = (t) => Math.round(t * 1e5) / 1e5;
 
 /** Pick the best of several values: highest precision, then earliest. */
-function best(cands) {
-  return cands.filter(Boolean).sort((a, b) => b[2] - a[2] || a[0] - b[0])[0] ?? null;
+function best(cands, earliest = false) {
+  const c = cands.filter(Boolean);
+  if (earliest) return c.sort((a, b) => a[0] - b[0])[0] ?? null;
+  return c.sort((a, b) => b[2] - a[2] || a[0] - b[0])[0] ?? null;
+}
+
+// People are filed under the category that matches the first role named in their
+// Wikidata description ("English footballer", "43rd president of the United States"),
+// because occupation lists are long (Leonardo da Vinci is also listed as a diplomat).
+const ROLE_WORDS = [
+  ['leaders', /\b(president|prime minister|chancellor|king|queen|emperor|empress|monarch|pharaoh|sultan|tsar|czar|shah|khan|caliph|ruler|statesman|stateswoman|politician|dictator|general|admiral|military|governor|prince|princess|duke|regent|revolutionary|activist|leader|vice president|senator)\b/],
+  ['religion', /\b(philosopher|theologian|pope|saint|prophet|religious|priest|rabbi|bishop|archbishop|cardinal|monk|nun|imam|preacher|missionary|reformer|mystic|guru)\b/],
+  ['science', /\b(physicist|chemist|mathematician|astronomer|biologist|scientist|physician|inventor|engineer|economist|computer|psychologist|psychoanalyst|naturalist|geologist|polymath|botanist|zoologist|geneticist|neurologist|surgeon|entrepreneur|businessman|businesswoman|programmer|logician|sociologist|anthropologist|historian|linguist)\b/],
+  ['exploration', /\b(explorer|astronaut|cosmonaut|aviator|aviatrix|navigator|mountaineer|pilot)\b/],
+  ['arts', /\b(writer|novelist|poet|playwright|dramatist|painter|sculptor|architect|composer|singer|musician|actor|actress|film|director|artist|author|songwriter|rapper|photographer|comedian|pianist|violinist|guitarist|conductor|dancer|filmmaker|screenwriter|television|band|cartoonist|designer|essayist|journalist)\b/],
+  ['sports', /\b(footballer|soccer|player|athlete|boxer|racing|swimmer|cyclist|tennis|chess|golfer|sprinter|olympic|wrestler|skater|skier|gymnast|runner|jockey|cricketer|basketball|baseball|hockey|coach|motorcyclist|driver|martial)\b/],
+];
+function roleCategory(desc, fallback) {
+  const d = (desc || '').toLowerCase();
+  let bestCat = fallback;
+  let bestPos = Infinity;
+  for (const [cat, re] of ROLE_WORDS) {
+    const m = re.exec(d);
+    if (m && m.index < bestPos) {
+      bestPos = m.index;
+      bestCat = cat;
+    }
+  }
+  return bestCat;
 }
 
 const val = (b, k) => b[k]?.value;
@@ -233,9 +263,10 @@ async function runGroup(kind, spec) {
   for (const e of byItem.values()) {
     if (!e.label || /^Q\d+$/.test(e.label)) continue; // no English name
     // First property (in priority order) that has a value
-    const start = e.starts.map(best).find(Boolean);
+    const start = e.starts.map((c) => best(c, opts.earliest)).find(Boolean);
     if (!start) continue;
-    const end = e.ends.map(best).find(Boolean) ?? null;
+    const end = e.ends.map((c) => best(c)).find(Boolean) ?? null;
+    if (opts.requireEnd && !end) continue;
     if (start[0] < -7_500_000 || start[0] > NOW_YEAR + 0.1) continue;
     let itemKind;
     let endT = end && end[0] > start[0] ? end : null;
@@ -250,7 +281,8 @@ async function runGroup(kind, spec) {
       itemKind = 'event';
     }
     if (endT && endT[0] > NOW_YEAR + 0.1) endT = null;
-    rows.push([e.qid, e.label, e.wiki, category, itemKind, start[0], start[1], endT ? endT[0] : null, endT ? endT[1] : null, e.sl, e.desc.slice(0, 160)]);
+    const cat = kind === 'people' ? roleCategory(e.desc, category) : category;
+    rows.push([e.qid, e.label, e.wiki, cat, itemKind, start[0], start[1], endT ? endT[0] : null, endT ? endT[1] : null, e.sl, e.desc.slice(0, 160)]);
     if (rows.length >= limit) break;
   }
   return rows;

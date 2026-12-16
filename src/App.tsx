@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES } from './data/categories';
-import { ITEMS } from './data/items';
+import { ITEMS as ITEMS1 } from './data/items';
+import { ITEMS2 } from './data/items2';
+
+const ITEMS = [...ITEMS1, ...ITEMS2];
 import type { CategoryId, TimelineItem } from './data/types';
 import { TimelineCanvas, type TimelineHandle } from './timeline/TimelineCanvas';
 import { itemEnd, type View } from './timeline/layout';

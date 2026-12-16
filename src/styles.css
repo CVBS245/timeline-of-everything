@@ -224,3 +224,4 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .stage { padding: 8px; }
   .timeline-wrap, .frame-glare { inset: 8px; border-radius: 12px; }
 }
+.detail .close { z-index: 2; background: rgba(0, 0, 0, 0.55); border-radius: 50%; width: 30px; height: 30px; line-height: 1; color: #fff; top: 8px; right: 8px; }

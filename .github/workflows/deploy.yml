@@ -29,7 +29,7 @@ jobs:
       - run: npm ci
       # Refresh the automatic Wikidata import. If Wikidata is down, the committed snapshot is used.
       - name: Import from Wikidata
-        if: github.event_name != 'push' || contains(github.event.head_commit.message, '[import]')
+        if: github.event_name == 'schedule'
         run: node scripts/import-wikidata.mjs || echo "Import failed; using committed snapshot"
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
