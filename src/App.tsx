@@ -82,7 +82,7 @@ export default function App() {
     const s = it.start;
     const e = itemEnd(it);
     const span = Math.max(e - s, Math.max(Math.abs(NOW - s) * 0.02, 2));
-    timeline.current?.flyTo(s - span * 0.4, e + span * 0.4);
+    timeline.current?.flyTo(s - span * 0.4, e + span * 0.4, it.id);
     setSelected(it);
     setSidebarOpen(false);
   }, []);

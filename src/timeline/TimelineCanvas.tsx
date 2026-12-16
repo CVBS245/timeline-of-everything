@@ -7,7 +7,7 @@ import { onImagesChanged } from '../sources/images';
 
 export interface TimelineHandle {
   /** Animate so that [t0, t1] fills the screen. */
-  flyTo(t0: number, t1: number): void;
+  flyTo(t0: number, t1: number, revealId?: string): void;
   zoomBy(factor: number): void;
 }
 
@@ -105,7 +105,18 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
     requestDraw();
   }, [requestDraw]);
 
-  const flyTo = useCallback((a: number, b: number) => {
+  // Scroll vertically so a given item is in view (after a fly-to).
+  const reveal = (id: string) => {
+    const h = hits.current.find((x) => x.item.id === id);
+    if (!h) return;
+    if (h.y < AXIS_H + 10 || h.y + h.h > height.current - 30) {
+      scrollY.current += h.y - (AXIS_H + 50);
+      clamp();
+      draw();
+    }
+  };
+
+  const flyTo = useCallback((a: number, b: number, revealId?: string) => {
     stopAnim();
     const v = view.current;
     const span = Math.max(b - a, 1 / 365.25);
@@ -127,6 +138,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       clamp();
       draw();
       anim.current = p < 1 ? requestAnimationFrame(step) : null;
+      if (p >= 1 && revealId) reveal(revealId);
     };
     anim.current = requestAnimationFrame(step);
   }, [draw]);

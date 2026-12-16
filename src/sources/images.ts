@@ -48,7 +48,8 @@ export function getImageInfo(title: string): PageImage | null | undefined {
 }
 
 /** A bigger version of the same picture for the detail panel. */
-export function largerThumb(url: string, width = 480): string {
+export function largerThumb(url: string, width = 500): string {
+  // Wikimedia only serves standard thumbnail widths (e.g. 250, 330, 500, 960).
   return url.replace(/\/(\d+)px-/, `/${width}px-`);
 }
 

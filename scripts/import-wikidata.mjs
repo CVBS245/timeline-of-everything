@@ -18,7 +18,7 @@ const UA = 'TimelineOfEverything/0.2 (https://github.com/CVBS245/timeline-of-eve
 // ---- what to import ----------------------------------------------------------
 // People: [id, category, occupation QID, min sitelinks, max rows]
 const PEOPLE = [
-  ['leaders-politician', 'leaders', 'Q82955', 60, 900],
+  ['leaders-politician', 'leaders', 'Q82955', 60, 900, { subquery: true }],
   ['leaders-monarch', 'leaders', 'Q116', 45, 500],
   ['leaders-military', 'leaders', 'Q189290', 50, 200],
   ['leaders-diplomat', 'leaders', 'Q193391', 60, 150],
@@ -43,7 +43,7 @@ const PEOPLE = [
   ['arts-painter', 'arts', 'Q1028181', 50, 500],
   ['arts-sculptor', 'arts', 'Q1281618', 40, 150],
   ['arts-architect', 'arts', 'Q42973', 40, 150],
-  ['arts-writer', 'arts', 'Q36180', 70, 700],
+  ['arts-writer', 'arts', 'Q36180', 70, 700, { subquery: true }],
   ['arts-poet', 'arts', 'Q49757', 60, 300],
   ['arts-playwright', 'arts', 'Q214917', 55, 200],
   ['arts-composer', 'arts', 'Q36834', 50, 400],
@@ -104,30 +104,31 @@ const THINGS = [
 // ---- queries ----------------------------------------------------------------
 const tv = (prop, v) => `OPTIONAL { ?item p:${prop}/psv:${prop} [ wikibase:timeValue ?${v} ; wikibase:timePrecision ?${v}p ] . }`;
 
-function peopleQuery(occ, minSl, limit) {
-  // The inner query runs first, so the expensive parts only touch notable people.
+function peopleQuery(occ, minSl, limit, opts = {}) {
+  // Most occupations are quick to query directly. For huge ones (politicians, writers) a
+  // sub-query that only reads sitelinks runs first, so the rest only touches notable people.
+  const pick = opts.subquery
+    ? `{ SELECT ?item ?sl WHERE { ?item wdt:P106 wd:${occ} ; wikibase:sitelinks ?sl . FILTER(?sl >= ${minSl}) } }
+  ?item wdt:P31 wd:Q5 .`
+    : `?item wdt:P106 wd:${occ} ; wdt:P31 wd:Q5 ; wikibase:sitelinks ?sl .
+  FILTER(?sl >= ${minSl})`;
   return `SELECT ?item ?itemLabel ?itemDescription ?article ?sl ?b ?bp ?d ?dp WHERE {
-  { SELECT ?item ?sl WHERE {
-      ?item wdt:P106 wd:${occ} ; wikibase:sitelinks ?sl .
-      FILTER(?sl >= ${minSl})
-    } ORDER BY DESC(?sl) LIMIT ${limit * 2} }
-  ?item wdt:P31 wd:Q5 .
+  ${pick}
   ?item p:P569/psv:P569 [ wikibase:timeValue ?b ; wikibase:timePrecision ?bp ] .
   ${tv('P570', 'd')}
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
-ORDER BY DESC(?sl)`;
+ORDER BY DESC(?sl)
+LIMIT ${limit * 3}`;
 }
 
 function thingsQuery(classes, minSl, limit, where) {
   const match = where ?? `VALUES ?cls { ${classes.map((c) => `wd:${c}`).join(' ')} } ?item wdt:P31 ?cls .`;
   return `SELECT ?item ?itemLabel ?itemDescription ?article ?sl ?s1 ?s1p ?s2 ?s2p ?s3 ?s3p ?s4 ?s4p ?s5 ?s5p ?e1 ?e1p ?e2 ?e2p WHERE {
-  { SELECT DISTINCT ?item ?sl WHERE {
-      ${match}
-      ?item wikibase:sitelinks ?sl .
-      FILTER(?sl >= ${minSl})
-    } ORDER BY DESC(?sl) LIMIT ${limit * 2} }
+  ${match}
+  ?item wikibase:sitelinks ?sl .
+  FILTER(?sl >= ${minSl})
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
   ${tv('P580', 's1')}
   ${tv('P585', 's2')}
@@ -139,11 +140,12 @@ function thingsQuery(classes, minSl, limit, where) {
   FILTER(BOUND(?s1) || BOUND(?s2) || BOUND(?s3) || BOUND(?s4) || BOUND(?s5))
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
 }
-ORDER BY DESC(?sl)`;
+ORDER BY DESC(?sl)
+LIMIT ${limit * 4}`;
 }
 
 async function sparql(query) {
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 2; attempt++) {
     const res = await fetch(ENDPOINT, {
       method: 'POST',
       headers: {
@@ -152,14 +154,14 @@ async function sparql(query) {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({ query }),
-      signal: AbortSignal.timeout(90_000),
+      signal: AbortSignal.timeout(70_000),
     }).catch((e) => ({ ok: false, status: 0, statusText: String(e), headers: new Headers() }));
     if (res.ok) return (await res.json()).results.bindings;
     const wait = Number(res.headers.get('retry-after') ?? 0) * 1000 || attempt * 15_000;
     console.warn(`  attempt ${attempt} failed: ${res.status} ${res.statusText ?? ''}; waiting ${wait / 1000}s`);
     await sleep(wait);
   }
-  throw new Error('query failed 3 times');
+  throw new Error('query failed twice');
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -230,7 +232,7 @@ const titleFromArticle = (url) => decodeURIComponent(url.split('/wiki/')[1] ?? '
 // ---- run --------------------------------------------------------------------
 async function runGroup(kind, spec) {
   const [id, category, what, minSl, limit, opts = {}] = spec;
-  const q = kind === 'people' ? peopleQuery(what, minSl, limit) : thingsQuery(what, minSl, limit, opts.where);
+  const q = kind === 'people' ? peopleQuery(what, minSl, limit, opts) : thingsQuery(what, minSl, limit, opts.where);
   const bindings = await sparql(q);
 
   // Group statement rows per item

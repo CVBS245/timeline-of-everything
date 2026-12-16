@@ -45,7 +45,7 @@ export function DetailPanel({ item, onClose, onZoom }: Props) {
       <button className="close" aria-label="Close details" onClick={onClose}>×</button>
       {pic && (
         <figure className="d-pic" style={{ borderColor: cat.color }}>
-          <img src={largerThumb(pic.thumb)} alt="" referrerPolicy="no-referrer" />
+          <img src={largerThumb(pic.thumb)} alt="" referrerPolicy="no-referrer" onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = 'none'; }} />
           {pic.file && (
             <figcaption>
               <a href={wikipediaUrl(`File:${pic.file}`)} target="_blank" rel="noopener noreferrer">Image credit and licence</a>
