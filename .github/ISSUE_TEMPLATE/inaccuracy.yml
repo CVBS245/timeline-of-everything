@@ -1,0 +1,29 @@
+name: Report an inaccuracy
+description: Something on the timeline is wrong, missing or misleading.
+labels: [inaccuracy]
+body:
+  - type: input
+    id: item
+    attributes:
+      label: Which item?
+      description: The title as shown on the timeline (filled in automatically if you used "Report a problem").
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong?
+      description: For example a wrong date, a wrong summary, or a broken link.
+    validations:
+      required: true
+  - type: textarea
+    id: correct
+    attributes:
+      label: What should it say?
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      description: A link to a reliable source that supports the correction (encyclopedia, academic or museum page, etc.).
+    validations:
+      required: true
