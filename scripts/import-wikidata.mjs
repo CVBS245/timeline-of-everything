@@ -98,7 +98,6 @@ const THINGS = [
   ['disasters-famine', 'disasters', ['Q168247'], 20, 100],
   ['disasters-tsunami', 'disasters', ['Q8070'], 25, 50],
   ['disasters-aviation', 'disasters', ['Q744913'], 40, 120],
-  ['disasters-shipwreck', 'disasters', ['Q906512', 'Q1079023'], 30, 60],
 ];
 
 // ---- queries ----------------------------------------------------------------
@@ -297,8 +296,10 @@ async function main() {
     previous = JSON.parse(await readFile(OUT, 'utf8'));
   } catch { /* first run */ }
 
-  const groups = { ...previous.groups };
   const all = [...PEOPLE.map((s) => ['people', s]), ...THINGS.map((s) => ['things', s])];
+  // Keep previous rows only for groups that still exist.
+  const groups = {};
+  for (const [, spec] of all) if (previous.groups?.[spec[0]]) groups[spec[0]] = previous.groups[spec[0]];
   let ok = 0;
   let failed = 0;
   for (const [kind, spec] of all) {
