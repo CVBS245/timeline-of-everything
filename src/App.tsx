@@ -122,6 +122,11 @@ export default function App() {
     timeline.current?.flyTo(...HOME);
   }, [stopExploring]);
 
+  // Zooming all the way into one day shows every category for that day.
+  useEffect(() => {
+    if (dayKey && focus) stopExploring();
+  }, [dayKey, focus, stopExploring]);
+
   const subs = useMemo(() => (focus ? subInfo(focus, allItems) : []), [focus, allItems]);
 
   const layout: LayoutOptions = useMemo(() => {
