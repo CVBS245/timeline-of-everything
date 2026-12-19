@@ -6,8 +6,11 @@ import { ITEMS2 } from './data/items2';
 const ITEMS = [...ITEMS1, ...ITEMS2];
 import type { CategoryId, TimelineItem } from './data/types';
 import { TimelineCanvas, type TimelineHandle } from './timeline/TimelineCanvas';
-import { itemEnd, type View } from './timeline/layout';
-import { MIN_T, NOW, ago, toYMD, ymd, zoomLevelName } from './time';
+import { type BandSpec, type LayoutOptions, itemEnd, type View } from './timeline/layout';
+import { shade } from './timeline/draw';
+import { subOf } from './data/subcategories';
+import { SubcategoryPopup, subInfo } from './components/SubcategoryPopup';
+import { MIN_T, MONTH_NAMES, NOW, ago, toYMD, yearLabel, ymd, zoomLevelName } from './time';
 import { Sidebar } from './components/Sidebar';
 import { DetailPanel } from './components/DetailPanel';
 import { DayPanel } from './components/DayPanel';
@@ -29,14 +32,19 @@ const PRESETS: Array<{ label: string; range: () => [number, number] }> = [
   { label: 'A single day: 14 March 1879', range: () => [ymd(1879, 3, 14), ymd(1879, 3, 15)] },
 ];
 
-/** Below this visible span (in years) we show the "born on this day" panel. */
+/** Below this visible span (in years) we're at day level: show only that day. */
 const DAY_LEVEL_SPAN = 4 / 365.25;
+/** The starting view, also used by "Zoom out & reset". */
+const HOME: [number, number] = [-3500, NOW];
+const ALL_ON = () => new Set(CATEGORIES.filter((c) => c.defaultOn).map((c) => c.id));
 
 export default function App() {
   const timeline = useRef<TimelineHandle>(null);
-  const [enabled, setEnabled] = useState<Set<CategoryId>>(
-    () => new Set(CATEGORIES.filter((c) => c.defaultOn).map((c) => c.id)),
-  );
+  const [enabled, setEnabled] = useState<Set<CategoryId>>(ALL_ON);
+  /** The category being explored (others are switched off), or null. */
+  const [focus, setFocus] = useState<CategoryId | null>(null);
+  /** Subcategories picked in the pop-up; empty = all of them. */
+  const [subSel, setSubSel] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<TimelineItem | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -70,6 +78,8 @@ export default function App() {
   }, []);
 
   const toggle = useCallback((id: CategoryId) => {
+    setFocus(null);
+    setSubSel(new Set());
     setEnabled((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -86,6 +96,77 @@ export default function App() {
     setSelected(it);
     setSidebarOpen(false);
   }, []);
+
+  /** Zoom into one category: switch the others off and open the subcategory pop-up. */
+  const explore = useCallback((id: CategoryId) => {
+    if (id === 'pinned') return;
+    setFocus(id);
+    setSubSel(new Set());
+    setEnabled(new Set([id]));
+    setSelected(null);
+    setSidebarOpen(false);
+    timeline.current?.scrollTop();
+  }, []);
+
+  const stopExploring = useCallback(() => {
+    setFocus(null);
+    setSubSel(new Set());
+    setEnabled(ALL_ON());
+  }, []);
+
+  /** Zoom back out to the start and switch every category back on. */
+  const resetAll = useCallback(() => {
+    stopExploring();
+    setSelected(null);
+    timeline.current?.scrollTop();
+    timeline.current?.flyTo(...HOME);
+  }, [stopExploring]);
+
+  const subs = useMemo(() => (focus ? subInfo(focus, allItems) : []), [focus, allItems]);
+
+  const layout: LayoutOptions = useMemo(() => {
+    const dayRange: [number, number] | undefined = dayKey
+      ? (() => {
+          const [yy, mm, dd] = dayKey.split('-').map(Number);
+          const t = ymd(yy, mm, dd);
+          return [t, t + 1 / 365.25] as [number, number];
+        })()
+      : undefined;
+    if (!focus) {
+      return {
+        bands: CATEGORIES.filter((c) => enabled.has(c.id)),
+        keyOf: (it) => it.category,
+        modeKey: 'all',
+        day: dayRange,
+      };
+    }
+    const base = CATEGORIES.find((c) => c.id === focus)!;
+    const shown = subs.filter((s) => subSel.size === 0 || subSel.has(s.id));
+    const bands: BandSpec[] = shown.map((s, i) => ({
+      id: s.id,
+      name: s.name,
+      // Alternate lighter and darker shades of the category colour so bands are easy to tell apart.
+      color: i % 2 === 0 ? base.color : shade(base.color, 0.3),
+      maxRows: shown.length === 1 ? 14 : shown.length <= 3 ? 7 : 4,
+    }));
+    const pinnedBand = CATEGORIES.find((c) => c.id === 'pinned')!;
+    return {
+      bands: [pinnedBand, ...bands],
+      keyOf: (it) => (it.category === 'pinned' ? 'pinned' : it.category === focus ? subOf(it) : null),
+      modeKey: `focus:${focus}`,
+      day: dayRange,
+    };
+  }, [focus, subs, subSel, enabled, dayKey]);
+
+  const dayItems = useMemo(() => {
+    if (!layout.day) return [];
+    const [a, b] = layout.day;
+    return allItems.filter(
+      (it) =>
+        (it.startPrecision === 'day' && it.start >= a && it.start < b) ||
+        (it.end !== undefined && it.endPrecision === 'day' && it.end >= a && it.end < b),
+    );
+  }, [layout.day, allItems]);
 
   const onDateJump = (value: string) => {
     const [yy, mm, dd] = value.split('-').map(Number);
@@ -143,6 +224,13 @@ export default function App() {
           min="0001-01-01"
           onChange={(e) => onDateJump(e.target.value)}
         />
+        <button
+          className={`reset-btn ${focus || enabled.size < ALL_ON().size || dayKey ? 'active' : ''}`}
+          onClick={resetAll}
+          title="Zoom back out and show every category"
+        >
+          ⤢ Zoom out &amp; reset
+        </button>
         <div className="zoom-btns">
           <button className="icon-btn" aria-label="Zoom out" onClick={() => timeline.current?.zoomBy(1 / 2)}>−</button>
           <button className="icon-btn" aria-label="Zoom in" onClick={() => timeline.current?.zoomBy(2)}>+</button>
@@ -161,22 +249,67 @@ export default function App() {
           onClose={() => setSidebarOpen(false)}
           enabled={enabled}
           onToggle={toggle}
-          onSetAll={(on) => setEnabled(new Set(on ? CATEGORIES.map((c) => c.id) : []))}
+          onSetAll={(on) => {
+            setFocus(null);
+            setSubSel(new Set());
+            setEnabled(new Set(on ? CATEGORIES.map((c) => c.id) : []));
+          }}
           items={allItems}
+          focus={focus}
+          onExplore={explore}
           onAbout={() => setAboutOpen(true)}
         />
         <div className="stage">
           <TimelineCanvas
             ref={timeline}
             items={allItems}
-            enabled={enabled}
+            layout={layout}
+            headerHint={focus ? (subs.length > 1 && subSel.size !== 1 ? 'Only this ›' : undefined) : 'Explore ›'}
+            onHeaderClick={(id) => {
+              if (!focus) explore(id as CategoryId);
+              else if (id !== 'pinned') setSubSel(new Set([id]));
+            }}
             selectedId={selected?.id ?? null}
             onSelect={setSelected}
             onViewChange={onViewChange}
           />
           <div className="frame-glare" aria-hidden />
           <div className="hint">Scroll or pinch to zoom · drag to move · tap an item for details</div>
-          {dayParts && !selected && <DayPanel y={dayParts[0]} m={dayParts[1]} d={dayParts[2]} />}
+          {focus && (
+            <SubcategoryPopup
+              category={focus}
+              items={allItems}
+              selected={subSel}
+              onToggle={(id) =>
+                setSubSel((prev) => {
+                  const n = new Set(prev);
+                  if (n.has(id)) n.delete(id);
+                  else n.add(id);
+                  return n;
+                })
+              }
+              onOnly={(id) => setSubSel(new Set([id]))}
+              onAll={() => setSubSel(new Set())}
+              onPickItem={goToItem}
+              onExit={stopExploring}
+            />
+          )}
+          {dayKey && (
+            <div className="day-banner">
+              Showing only {dayParts && `${dayParts[2]} ${MONTH_NAMES[dayParts[1] - 1]} ${yearLabel(dayParts[0])}`}
+              <button className="link-like" onClick={() => timeline.current?.zoomBy(1 / 40)}>Zoom out</button>
+            </div>
+          )}
+          {dayParts && !selected && (
+            <DayPanel
+              y={dayParts[0]}
+              m={dayParts[1]}
+              d={dayParts[2]}
+              onTimeline={dayItems}
+              onPickItem={setSelected}
+              onGoToDay={(t) => timeline.current?.flyTo(t, t + 1 / 365.25)}
+            />
+          )}
           {selected && <DetailPanel item={selected} onClose={() => setSelected(null)} onZoom={() => goToItem(selected)} />}
         </div>
       </div>

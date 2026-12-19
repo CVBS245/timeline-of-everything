@@ -1,4 +1,4 @@
-import type { Category, CategoryId, TimelineItem } from '../data/types';
+import type { TimelineItem } from '../data/types';
 import { NOW } from '../time';
 
 export interface View {
@@ -28,8 +28,16 @@ export interface PlacedItem {
   y: number; // top of the bar, in content coordinates
 }
 
+/** A horizontal band: a category, or a subcategory when exploring one category. */
+export interface BandSpec {
+  id: string;
+  name: string;
+  color: string;
+  maxRows: number;
+}
+
 export interface Band {
-  category: Category;
+  category: BandSpec;
   y: number;
   height: number;
   placed: PlacedItem[];
@@ -53,14 +61,18 @@ export function maxImportanceFor(spanYears: number): number {
 }
 
 // Items grouped per category and pre-sorted by priority, cached per items array.
-const sortedCache = new WeakMap<TimelineItem[], Map<CategoryId, TimelineItem[]>>();
-function sortedByCategory(items: TimelineItem[]): Map<CategoryId, TimelineItem[]> {
-  let m = sortedCache.get(items);
+const sortedCache = new WeakMap<TimelineItem[], Map<string, Map<string, TimelineItem[]>>>();
+function sortedByBand(items: TimelineItem[], modeKey: string, keyOf: (it: TimelineItem) => string | null): Map<string, TimelineItem[]> {
+  let byMode = sortedCache.get(items);
+  if (!byMode) sortedCache.set(items, (byMode = new Map()));
+  let m = byMode.get(modeKey);
   if (m) return m;
   m = new Map();
   for (const it of items) {
-    let arr = m.get(it.category);
-    if (!arr) m.set(it.category, (arr = []));
+    const k = keyOf(it);
+    if (k === null) continue;
+    let arr = m.get(k);
+    if (!arr) m.set(k, (arr = []));
     arr.push(it);
   }
   for (const arr of m.values()) {
@@ -73,28 +85,45 @@ function sortedByCategory(items: TimelineItem[]): Map<CategoryId, TimelineItem[]
       return itemEnd(b) - b.start - (itemEnd(a) - a.start);
     });
   }
-  sortedCache.set(items, m);
+  byMode.set(modeKey, m);
   return m;
 }
+
+export interface LayoutOptions {
+  bands: BandSpec[];
+  /** Which band an item goes in (null = hidden). */
+  keyOf(it: TimelineItem): string | null;
+  /** Identifies keyOf for caching, e.g. "all" or "focus:sports:soccer,tennis". */
+  modeKey: string;
+  /** Day mode: only items that start or end inside [from, to) are shown. */
+  day?: [number, number];
+}
+
+const onDay = (it: TimelineItem, [a, b]: [number, number]) =>
+  (it.startPrecision === 'day' && it.start >= a && it.start < b) ||
+  (it.end !== undefined && it.endPrecision === 'day' && it.end >= a && it.end < b);
 
 export function layoutBands(
   v: View,
   items: TimelineItem[],
-  categories: Category[],
-  enabled: Set<CategoryId>,
+  opts: LayoutOptions,
   measure: (text: string) => number,
 ): Band[] {
   const span = v.width / v.pxPerYear;
   const t0 = v.center - span / 2;
   const t1 = v.center + span / 2;
   const maxImp = maxImportanceFor(span);
-  const byCat = sortedByCategory(items);
+  const byCat = sortedByBand(items, opts.modeKey, opts.keyOf);
   const bands: Band[] = [];
   let y = AXIS_H + 8;
 
-  for (const cat of categories) {
-    if (!enabled.has(cat.id)) continue;
-    const list = byCat.get(cat.id) ?? [];
+  for (const cat of opts.bands) {
+    let list = byCat.get(cat.id) ?? [];
+    if (opts.day) {
+      const d = opts.day;
+      list = list.filter((it) => onDay(it, d));
+      if (!list.length) continue;
+    }
     if (cat.id === 'pinned' && list.length === 0) continue;
 
     const rows: Array<Array<[number, number]>> = [];
@@ -105,7 +134,7 @@ export function layoutBands(
       const e = itemEnd(it);
       if (e < t0 - span * 0.02 || it.start > t1) continue;
       // Pinned search results always show.
-      if (it.importance > maxImp && cat.id !== 'pinned') {
+      if (it.importance > maxImp && cat.id !== 'pinned' && !opts.day) {
         hidden++;
         continue;
       }

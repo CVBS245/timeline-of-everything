@@ -1,10 +1,9 @@
-import type { CategoryId, TimelineItem } from '../data/types';
-import { CATEGORIES } from '../data/categories';
+import type { TimelineItem } from '../data/types';
 import { ERAS } from '../data/eras';
 import { NOW, makeTicks } from '../time';
 import { getImage } from '../sources/images';
 import {
-  AXIS_H, BAR_H, ERA_H, TICK_H, type Band, type View, layoutBands, toT, toX,
+  AXIS_H, BAR_H, BAND_HEADER_H, ERA_H, TICK_H, type Band, type LayoutOptions, type View, layoutBands, toT, toX,
 } from './layout';
 
 export const FONT = '13px "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -13,10 +12,14 @@ const HEAD = '600 12px "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sa
 const SMALL = '11px "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 export interface Hit { item: TimelineItem; x: number; y: number; w: number; h: number }
+/** A clickable band header (screen coordinates). */
+export interface HeaderHit { id: string; x: number; y: number; w: number; h: number }
 
 export interface Scene {
   items: TimelineItem[];
-  enabled: Set<CategoryId>;
+  layout: LayoutOptions;
+  /** Show an "explore" hint on band headers. */
+  headerHint?: string;
   selectedId: string | null;
   hoverId: string | null;
   scrollY: number;
@@ -26,7 +29,7 @@ export interface Scene {
   measure(s: string): number;
 }
 
-export interface DrawResult { hits: Hit[]; contentH: number }
+export interface DrawResult { hits: Hit[]; headers: HeaderHit[]; contentH: number }
 
 /** Draws one frame of the timeline. */
 export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: (contentH: number) => number): DrawResult {
@@ -45,7 +48,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: 
   const t1 = toT(v, W);
 
   ctx.font = FONT;
-  const bands: Band[] = layoutBands(v, s.items, CATEGORIES, s.enabled, s.measure);
+  const bands: Band[] = layoutBands(v, s.items, s.layout, s.measure);
   const last = bands[bands.length - 1];
   const contentH = last ? last.y + last.height : AXIS_H;
   const sy = clampScroll(contentH);
@@ -78,8 +81,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: 
   ctx.clip();
   ctx.translate(0, -sy);
   const hits: Hit[] = [];
+  const headers: HeaderHit[] = [];
   for (const band of bands) {
-    drawBandHeader(ctx, band, W);
+    const hw = drawBandHeader(ctx, band, W, s.headerHint);
+    headers.push({ id: band.category.id, x: 0, y: band.y - sy, w: hw, h: BAND_HEADER_H });
     for (const p of band.placed) {
       const it = p.item;
       const col = band.category.color;
@@ -162,10 +167,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: 
     ctx.fill();
   }
 
-  return { hits, contentH };
+  return { hits, headers, contentH };
 }
 
-function drawBandHeader(ctx: CanvasRenderingContext2D, band: Band, W: number) {
+function drawBandHeader(ctx: CanvasRenderingContext2D, band: Band, W: number, hint?: string): number {
   const col = band.category.color;
   // A faint wash of the category colour so bands read as separate shelves.
   const g = ctx.createLinearGradient(0, band.y, 0, band.y + band.height);
@@ -184,8 +189,25 @@ function drawBandHeader(ctx: CanvasRenderingContext2D, band: Band, W: number) {
   ctx.fillStyle = 'rgba(255,255,255,0.85)';
   const name = band.category.name.toUpperCase();
   ctx.fillText(name, 28, band.y + 12.5);
+  let nameW = ctx.measureText(name).width;
+  let headerW = 28 + nameW + 8;
+  if (hint && band.category.id !== 'pinned') {
+    // A small "Explore ›" pill that invites a click on the header
+    ctx.font = SMALL;
+    const tw = ctx.measureText(hint).width;
+    const px = 28 + nameW + 10;
+    roundRect(ctx, px, band.y + 4, tw + 14, 17, 8.5);
+    ctx.fillStyle = hexA(col, 0.22);
+    ctx.fill();
+    ctx.strokeStyle = hexA(col, 0.7);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(hint, px + 7, band.y + 12.5);
+    nameW += tw + 24;
+    headerW = px + tw + 18;
+  }
   if (band.hiddenCount > 0 || band.placed.length === 0) {
-    const nameW = ctx.measureText(name).width;
     ctx.font = SMALL;
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
     const msg = band.placed.length === 0 && band.hiddenCount === 0
@@ -193,6 +215,7 @@ function drawBandHeader(ctx: CanvasRenderingContext2D, band: Band, W: number) {
       : `+${band.hiddenCount.toLocaleString('en-US')} more, zoom in to see`;
     ctx.fillText(msg, 38 + nameW, band.y + 12.5);
   }
+  return headerW;
 }
 
 function drawBar(

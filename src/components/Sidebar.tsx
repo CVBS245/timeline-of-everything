@@ -10,10 +10,12 @@ interface Props {
   onToggle(id: CategoryId): void;
   onSetAll(on: boolean): void;
   items: TimelineItem[];
+  focus: CategoryId | null;
+  onExplore(id: CategoryId): void;
   onAbout(): void;
 }
 
-export function Sidebar({ open, onClose, enabled, onToggle, onSetAll, items, onAbout }: Props) {
+export function Sidebar({ open, onClose, enabled, onToggle, onSetAll, items, focus, onExplore, onAbout }: Props) {
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const it of items) c[it.category] = (c[it.category] ?? 0) + 1;
@@ -40,6 +42,14 @@ export function Sidebar({ open, onClose, enabled, onToggle, onSetAll, items, onA
                 <span className="cat-name">{c.name}</span>
                 <span className="cat-count">{(counts[c.id] ?? 0).toLocaleString('en-US')}</span>
               </label>
+              <button
+                className={`explore-btn ${focus === c.id ? 'on' : ''}`}
+                onClick={() => onExplore(c.id)}
+                title={`Zoom into ${c.name}: hide other categories and pick subcategories`}
+                aria-label={`Explore ${c.name}`}
+              >
+                Explore ›
+              </button>
             </li>
           ))}
         </ul>

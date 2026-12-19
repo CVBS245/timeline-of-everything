@@ -1,21 +1,25 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
-import type { CategoryId, TimelineItem } from '../data/types';
+import type { TimelineItem } from '../data/types';
 import { MAX_T, MIN_T, NOW } from '../time';
-import { AXIS_H, type View, toT } from './layout';
-import { FONT, type Hit, drawScene } from './draw';
+import { AXIS_H, type LayoutOptions, type View, toT } from './layout';
+import { FONT, type HeaderHit, type Hit, drawScene } from './draw';
 import { onImagesChanged } from '../sources/images';
 
 export interface TimelineHandle {
   /** Animate so that [t0, t1] fills the screen. */
   flyTo(t0: number, t1: number, revealId?: string): void;
   zoomBy(factor: number): void;
+  /** Scroll the bands back to the top. */
+  scrollTop(): void;
 }
 
 interface Props {
   items: TimelineItem[];
-  enabled: Set<CategoryId>;
+  layout: LayoutOptions;
+  headerHint?: string;
   selectedId: string | null;
   onSelect(item: TimelineItem | null): void;
+  onHeaderClick?(bandId: string): void;
   onViewChange(v: View): void;
 }
 
@@ -23,7 +27,7 @@ const MAX_PX_PER_YEAR = 365.25 * 900; // one day ~ 900 px
 
 
 export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function TimelineCanvas(
-  { items, enabled, selectedId, onSelect, onViewChange },
+  { items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange },
   ref,
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -38,8 +42,9 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
   const anim = useRef<number | null>(null);
   const initialised = useRef(false);
   const widthCache = useRef(new Map<string, number>());
-  const props = useRef({ items, enabled, selectedId, onSelect, onViewChange });
-  props.current = { items, enabled, selectedId, onSelect, onViewChange };
+  const props = useRef({ items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange });
+  props.current = { items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange };
+  const headerHits = useRef<HeaderHit[]>([]);
 
   const minPx = () => view.current.width / ((MAX_T - MIN_T) * 1.02);
 
@@ -73,9 +78,9 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       }
       return w;
     };
-    const { items, enabled, selectedId } = props.current;
+    const { items, layout, headerHint, selectedId } = props.current;
     const res = drawScene(ctx, {
-      items, enabled, selectedId, hoverId: hoverId.current, scrollY: scrollY.current,
+      items, layout, headerHint, selectedId, hoverId: hoverId.current, scrollY: scrollY.current,
       width: v.width, height: height.current, view: v, measure,
     }, (ch) => {
       contentH.current = ch;
@@ -83,6 +88,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       return scrollY.current;
     });
     hits.current = res.hits;
+    headerHits.current = res.headers;
     props.current.onViewChange({ ...v });
   }, []);
 
@@ -149,7 +155,11 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       stopAnim();
       zoomAt(f, view.current.width / 2);
     },
-  }), [flyTo, zoomAt]);
+    scrollTop: () => {
+      scrollY.current = 0;
+      requestDraw();
+    },
+  }), [flyTo, zoomAt, requestDraw]);
 
   // Resize handling
   useEffect(() => {
@@ -186,7 +196,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
   // Redraw when data/filters/selection change
   useEffect(() => {
     requestDraw();
-  }, [items, enabled, selectedId, requestDraw]);
+  }, [items, layout, headerHint, selectedId, requestDraw]);
 
   // Input: wheel, drag, pinch, tap, keyboard
   useEffect(() => {
@@ -236,7 +246,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
         // Hover cursor
         const { x, y } = local(e);
         const h = hitTest(x, y);
-        canvas.style.cursor = h ? 'pointer' : 'grab';
+        canvas.style.cursor = h || (props.current.onHeaderClick && headerTest(x, y)) ? 'pointer' : 'grab';
         const id = h ? h.item.id : null;
         if (id !== hoverId.current) {
           hoverId.current = id;
@@ -269,6 +279,11 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       pointers.delete(e.pointerId);
       if (pointers.size < 2) pinchDist = 0;
       if (p && pointers.size === 0 && moved < 6) {
+        const hh = headerTest(p.x, p.y);
+        if (hh && props.current.onHeaderClick) {
+          props.current.onHeaderClick(hh.id);
+          return;
+        }
         const h = hitTest(p.x, p.y);
         props.current.onSelect(h ? h.item : null);
       }
@@ -291,6 +306,10 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       else if (e.key === 'ArrowDown') { scrollY.current += 60; clamp(); requestDraw(); }
       else return;
       e.preventDefault();
+    };
+    const headerTest = (x: number, y: number) => {
+      if (y < AXIS_H) return null;
+      return headerHits.current.find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) ?? null;
     };
     const hitTest = (x: number, y: number) => {
       if (y < AXIS_H) return null;
