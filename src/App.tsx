@@ -122,6 +122,26 @@ export default function App() {
     timeline.current?.flyTo(...HOME);
   }, [stopExploring]);
 
+  /** Zooming into a band until it takes over: a category opens into subcategories, a subcategory is shown on its own. */
+  const onGrowComplete = useCallback((id: string) => {
+    if (id === 'pinned') return;
+    if (!focus) explore(id as CategoryId);
+    else setSubSel(new Set([id]));
+  }, [focus, explore]);
+
+  /** Zooming back out steps up one level: one subcategory → all of them → every category. */
+  const onShrinkOut = useCallback((): string | null => {
+    if (!focus) return null;
+    if (subSel.size > 0) {
+      const back = subSel.size === 1 ? [...subSel][0] : null;
+      setSubSel(new Set());
+      return back;
+    }
+    const back = focus;
+    stopExploring();
+    return back;
+  }, [focus, subSel, stopExploring]);
+
   // Zooming all the way into one day shows every category for that day.
   useEffect(() => {
     if (dayKey && focus) stopExploring();
@@ -277,9 +297,11 @@ export default function App() {
             selectedId={selected?.id ?? null}
             onSelect={setSelected}
             onViewChange={onViewChange}
+            onGrowComplete={onGrowComplete}
+            onShrinkOut={onShrinkOut}
           />
           <div className="frame-glare" aria-hidden />
-          <div className="hint">Scroll or pinch to zoom · drag to move · tap an item for details</div>
+          <div className="hint">Scroll or pinch over a category to zoom into it · over the dates to zoom time only · drag to move</div>
           {focus && (
             <SubcategoryPopup
               category={focus}

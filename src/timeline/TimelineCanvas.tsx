@@ -1,8 +1,8 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
 import type { TimelineItem } from '../data/types';
 import { MAX_T, MIN_T, NOW } from '../time';
-import { AXIS_H, type LayoutOptions, type View, toT } from './layout';
-import { FONT, type HeaderHit, type Hit, drawScene } from './draw';
+import { AXIS_H, type Grow, type LayoutOptions, type View, toT } from './layout';
+import { type BandRect, FONT, type HeaderHit, type Hit, drawScene } from './draw';
 import { onImagesChanged } from '../sources/images';
 
 export interface TimelineHandle {
@@ -21,13 +21,25 @@ interface Props {
   onSelect(item: TimelineItem | null): void;
   onHeaderClick?(bandId: string): void;
   onViewChange(v: View): void;
+  /** Zooming into a band has made it take over the view. */
+  onGrowComplete?(bandId: string): void;
+  /**
+   * Zooming back out past the start of a drill-down. Return the band to shrink back from
+   * (it starts fully grown in the restored view), or null if there is nothing to go back to.
+   */
+  onShrinkOut?(): string | null;
 }
+
+/** How much the timeline must zoom in (as a factor) for one band to take over. */
+const GROW_ZOOM = 5;
+/** How far to zoom out of a drill-down before stepping back up a level. */
+const SHRINK_ZOOM = 2.5;
 
 const MAX_PX_PER_YEAR = 365.25 * 900; // one day ~ 900 px
 
 
 export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function TimelineCanvas(
-  { items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange },
+  { items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange, onGrowComplete, onShrinkOut },
   ref,
 ) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -42,8 +54,12 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
   const anim = useRef<number | null>(null);
   const initialised = useRef(false);
   const widthCache = useRef(new Map<string, number>());
-  const props = useRef({ items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange });
-  props.current = { items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange };
+  const props = useRef({ items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange, onGrowComplete, onShrinkOut });
+  props.current = { items, layout, headerHint, selectedId, onSelect, onHeaderClick, onViewChange, onGrowComplete, onShrinkOut };
+  const bandRects = useRef<BandRect[]>([]);
+  // The band being zoomed into, how far (p, 0..1), and where its top was on screen when it started.
+  const grow = useRef<(Grow & { anchorTop: number }) | null>(null);
+  const outAcc = useRef(0);
   const headerHits = useRef<HeaderHit[]>([]);
 
   const minPx = () => view.current.width / ((MAX_T - MIN_T) * 1.02);
@@ -81,13 +97,22 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
     const { items, layout, headerHint, selectedId } = props.current;
     const res = drawScene(ctx, {
       items, layout, headerHint, selectedId, hoverId: hoverId.current, scrollY: scrollY.current,
-      width: v.width, height: height.current, view: v, measure,
-    }, (ch) => {
+      width: v.width, height: height.current, view: v, measure, grow: grow.current,
+    }, (ch, bands) => {
       contentH.current = ch;
+      // Keep the growing band under the pointer at first, then slide it up to the top as it takes over.
+      const g = grow.current;
+      const b = g && bands.find((x) => x.category.id === g.id);
+      if (g && b) {
+        const p = Math.min(1, Math.max(0, g.p));
+        const top = g.anchorTop * (1 - p) + (AXIS_H + 8) * p;
+        scrollY.current = b.y - top;
+      }
       clamp();
       return scrollY.current;
     });
     hits.current = res.hits;
+    bandRects.current = res.bands;
     headerHits.current = res.headers;
     props.current.onViewChange({ ...v });
   }, []);
@@ -101,7 +126,55 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
     anim.current = null;
   };
 
-  const zoomAt = useCallback((factor: number, x: number) => {
+  /**
+   * Zooming with the pointer over a band "grows" that band: it shows more and more items
+   * while the others fade. Once it has taken over, the app opens it into subcategories.
+   * Zooming out reverses the steps.
+   */
+  const growStep = (factor: number, y?: number) => {
+    const P = props.current;
+    if (P.layout.day) {
+      grow.current = null;
+      return;
+    }
+    const step = Math.log(factor) / Math.log(GROW_ZOOM);
+    const g = grow.current;
+    if (step > 0) {
+      outAcc.current = 0;
+      if (!g) {
+        if (y === undefined || y < AXIS_H || !P.onGrowComplete) return;
+        const real = bandRects.current.filter((b) => b.id !== 'pinned');
+        if (real.length < 2) return; // nothing to fade: plain time zoom
+        const b = real.find((r) => y >= r.top && y < r.bottom);
+        if (!b) return;
+        grow.current = { id: b.id, p: step, anchorTop: Math.max(AXIS_H + 8, b.top) };
+      } else {
+        g.p += step;
+      }
+      const cur = grow.current!;
+      if (cur.p >= 1) {
+        grow.current = null;
+        scrollY.current = 0;
+        P.onGrowComplete?.(cur.id);
+      }
+    } else if (step < 0) {
+      if (g) {
+        g.p += step;
+        if (g.p <= 0) grow.current = null;
+        return;
+      }
+      if (!P.onShrinkOut) return;
+      outAcc.current -= Math.log(factor);
+      if (outAcc.current >= Math.log(SHRINK_ZOOM)) {
+        outAcc.current = 0;
+        const back = P.onShrinkOut();
+        if (back) grow.current = { id: back, p: 1, anchorTop: AXIS_H + 8 };
+      }
+    }
+  };
+
+  const zoomAt = useCallback((factor: number, x: number, y?: number) => {
+    if (y !== undefined) growStep(factor, y);
     const v = view.current;
     const tAt = toT(v, x);
     v.pxPerYear *= factor;
@@ -156,6 +229,8 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       zoomAt(f, view.current.width / 2);
     },
     scrollTop: () => {
+      grow.current = null;
+      outAcc.current = 0;
       scrollY.current = 0;
       requestDraw();
     },
@@ -195,6 +270,8 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
 
   // Redraw when data/filters/selection change
   useEffect(() => {
+    const g = grow.current;
+    if (g && !layout.bands.some((b) => b.id === g.id)) grow.current = null;
     requestDraw();
   }, [items, layout, headerHint, selectedId, requestDraw]);
 
@@ -213,7 +290,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       stopAnim();
-      const { x } = local(e);
+      const { x, y } = local(e);
       const scale = e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? 300 : 1;
       const dx = e.deltaX * scale;
       const dy = e.deltaY * scale;
@@ -226,7 +303,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
         clamp();
         requestDraw();
       } else {
-        zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), x);
+        zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), x, y);
       }
     };
 
@@ -269,7 +346,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
         const [a, b] = [...pointers.values()];
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
         const mid = (a.x + b.x) / 2;
-        if (pinchDist > 0) zoomAt(dist / pinchDist, mid);
+        if (pinchDist > 0) zoomAt(dist / pinchDist, mid, (a.y + b.y) / 2);
         pinchDist = dist;
         moved += 10;
       }
@@ -343,7 +420,7 @@ export const TimelineCanvas = forwardRef<TimelineHandle, Props>(function Timelin
       <canvas
         ref={canvasRef}
         tabIndex={0}
-        aria-label="Zoomable timeline. Scroll or pinch to zoom, drag to move, use arrow keys and plus/minus on a keyboard."
+        aria-label="Zoomable timeline. Scroll or pinch over a category to zoom into it, over the dates to zoom in time only. Drag to move, use arrow keys and plus/minus on a keyboard."
         className="timeline-canvas"
       />
     </div>

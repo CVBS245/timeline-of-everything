@@ -3,7 +3,7 @@ import { ERAS } from '../data/eras';
 import { NOW, makeTicks } from '../time';
 import { getImage } from '../sources/images';
 import {
-  AXIS_H, BAR_H, BAND_HEADER_H, ERA_H, TICK_H, type Band, type LayoutOptions, type View, layoutBands, toT, toX,
+  AXIS_H, BAR_H, BAND_HEADER_H, ERA_H, TICK_H, type Band, type Grow, type LayoutOptions, type View, layoutBands, toT, toX,
 } from './layout';
 
 export const FONT = '13px "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -27,12 +27,16 @@ export interface Scene {
   height: number;
   view: View;
   measure(s: string): number;
+  grow?: Grow | null;
 }
 
-export interface DrawResult { hits: Hit[]; headers: HeaderHit[]; contentH: number }
+/** Where a band sits on screen, for working out which band the pointer is over. */
+export interface BandRect { id: string; top: number; bottom: number }
+
+export interface DrawResult { hits: Hit[]; headers: HeaderHit[]; bands: BandRect[]; contentH: number }
 
 /** Draws one frame of the timeline. */
-export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: (contentH: number) => number): DrawResult {
+export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: (contentH: number, bands: Band[]) => number): DrawResult {
   const v = s.view;
   const W = s.width;
   const H = s.height;
@@ -48,10 +52,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: 
   const t1 = toT(v, W);
 
   ctx.font = FONT;
-  const bands: Band[] = layoutBands(v, s.items, s.layout, s.measure);
+  const bands: Band[] = layoutBands(v, s.items, s.layout, s.measure, s.grow);
   const last = bands[bands.length - 1];
   const contentH = last ? last.y + last.height : AXIS_H;
-  const sy = clampScroll(contentH);
+  const sy = clampScroll(contentH, bands);
 
   // Era tints behind everything
   for (const era of ERAS) {
@@ -83,6 +87,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: 
   const hits: Hit[] = [];
   const headers: HeaderHit[] = [];
   for (const band of bands) {
+    ctx.globalAlpha = band.alpha;
     const hw = drawBandHeader(ctx, band, W, s.headerHint);
     headers.push({ id: band.category.id, x: 0, y: band.y - sy, w: hw, h: BAND_HEADER_H });
     for (const p of band.placed) {
@@ -133,6 +138,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: 
       hits.push({ item: it, x: left, y: yTop - 4 - sy, w: right - left, h: BAR_H + 8 });
     }
   }
+  ctx.globalAlpha = 1;
   ctx.restore();
 
   // "Today" marker
@@ -167,7 +173,8 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, clampScroll: 
     ctx.fill();
   }
 
-  return { hits, headers, contentH };
+  const rects = bands.map((b) => ({ id: b.category.id, top: b.y - sy, bottom: b.y + b.height - sy }));
+  return { hits, headers, bands: rects, contentH };
 }
 
 function drawBandHeader(ctx: CanvasRenderingContext2D, band: Band, W: number, hint?: string): number {
@@ -241,9 +248,10 @@ function drawBar(
     const ih = h;
     const iw = Math.max(w * 0.5, (img.width / img.height) * ih);
     const ix = x + w - iw;
-    ctx.globalAlpha = it.kind === 'person' ? 0.45 : 0.4;
+    const a0 = ctx.globalAlpha;
+    ctx.globalAlpha = a0 * (it.kind === 'person' ? 0.45 : 0.4);
     ctx.drawImage(img, ix, y - (iw / img.width * img.height - ih) / 2, iw, (iw / img.width) * img.height);
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = a0;
     const fade = ctx.createLinearGradient(ix, 0, ix + iw * 0.6, 0);
     const base = it.kind === 'person' ? shade(col, -0.55) : shade(col, -0.15);
     fade.addColorStop(0, base);

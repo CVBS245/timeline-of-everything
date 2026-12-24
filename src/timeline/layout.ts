@@ -42,7 +42,14 @@ export interface Band {
   height: number;
   placed: PlacedItem[];
   hiddenCount: number;
+  /** Opacity: other bands fade while one band grows. */
+  alpha: number;
 }
+
+/** A band that is growing as the user zooms into it: p goes from 0 (normal) to 1 (it has taken over). */
+export interface Grow { id: string; p: number }
+/** Rows a growing band can reach just before it opens into its subcategories. */
+export const GROW_ROWS = 24;
 
 export const toX = (v: View, t: number) => (t - v.center) * v.pxPerYear + v.width / 2;
 export const toT = (v: View, x: number) => (x - v.width / 2) / v.pxPerYear + v.center;
@@ -108,6 +115,7 @@ export function layoutBands(
   items: TimelineItem[],
   opts: LayoutOptions,
   measure: (text: string) => number,
+  grow?: Grow | null,
 ): Band[] {
   const span = v.width / v.pxPerYear;
   const t0 = v.center - span / 2;
@@ -126,6 +134,18 @@ export function layoutBands(
     }
     if (cat.id === 'pinned' && list.length === 0) continue;
 
+    // Zooming into a band: it gets more rows and shows less important items too,
+    // while every other band gives up its rows and fades.
+    const growing = !!grow && cat.id === grow.id;
+    const shrinking = !!grow && !growing && cat.id !== 'pinned';
+    const p = grow ? Math.min(1, Math.max(0, grow.p)) : 0;
+    const rowCap = growing
+      ? Math.round(cat.maxRows + p * Math.max(0, GROW_ROWS - cat.maxRows))
+      : shrinking
+        ? Math.round(cat.maxRows * (1 - p) * (1 - p))
+        : cat.maxRows;
+    const impCap = growing ? Math.min(5, maxImp + Math.ceil(p * 3)) : maxImp;
+
     const rows: Array<Array<[number, number]>> = [];
     const placed: PlacedItem[] = [];
     let hidden = 0;
@@ -134,12 +154,12 @@ export function layoutBands(
       const e = itemEnd(it);
       if (e < t0 - span * 0.02 || it.start > t1) continue;
       // Pinned search results always show.
-      if (it.importance > maxImp && cat.id !== 'pinned' && !opts.day) {
+      if (it.importance > impCap && cat.id !== 'pinned' && !opts.day) {
         hidden++;
         continue;
       }
       // Once a band is full, stop measuring after a while: just count what's left.
-      if (rows.length >= cat.maxRows && ++tries > 300) {
+      if (rows.length >= rowCap && ++tries > 300) {
         hidden++;
         continue;
       }
@@ -186,7 +206,7 @@ export function layoutBands(
         }
       }
       if (row === -1) {
-        if (rows.length >= cat.maxRows) {
+        if (rows.length >= rowCap) {
           hidden++;
           continue;
         }
@@ -199,8 +219,8 @@ export function layoutBands(
 
     // Empty bands shrink to just their header so they don't waste space.
     const height = rows.length === 0 ? BAND_HEADER_H + 6 : BAND_HEADER_H + rows.length * ROW_H + 8;
-    for (const p of placed) p.y = y + BAND_HEADER_H + p.row * ROW_H + (ROW_H - BAR_H) / 2;
-    bands.push({ category: cat, y, height, placed, hiddenCount: hidden });
+    for (const pl of placed) pl.y = y + BAND_HEADER_H + pl.row * ROW_H + (ROW_H - BAR_H) / 2;
+    bands.push({ category: cat, y, height, placed, hiddenCount: hidden, alpha: shrinking ? 1 - 0.8 * p : 1 });
     y += height;
   }
   return bands;
